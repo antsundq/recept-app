@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="sv"><head><meta charset="utf-8"><title>Recept</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Recept">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src https://api.github.com; img-src blob: data:; form-action 'none'; base-uri 'none'">
+<meta name="robots" content="noindex">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1c0b0f);--ink:light-dark(#2a0a12,#fdeef0);--red:#b3122e;--line:light-dark(#e3bfc5,#5e2a35)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0 auto;max-width:560px;padding:20px 16px 48px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font-size:32px;line-height:1.1;margin:0 0 6px}h2{font-size:19px;margin:32px 0 6px}
+label{display:block;font-weight:600;margin:14px 0}
+input,textarea{display:block;width:100%;margin-top:4px;padding:11px;border:2px solid var(--line);border-radius:10px;background:var(--bg);color:inherit;font:inherit;font-weight:400}
+textarea{resize:vertical}
+button{min-height:46px;padding:0 18px;border-radius:10px;border:2px solid var(--red);background:none;color:inherit;font:inherit;font-weight:600;cursor:pointer}
+button.main{background:var(--red);color:#fff}button:disabled{opacity:.5}
+details{border:2px solid var(--line);border-radius:10px;padding:0 14px;margin:14px 0}
+summary{min-height:46px;display:flex;align-items:center;font-weight:600;cursor:pointer}
+ul{list-style:none;padding:0;margin:0}li button{width:100%;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;padding:0}
+.dim{font-size:14px;opacity:.8}#msg{min-height:26px;font-weight:600}
+:focus-visible{outline:3px solid #f2a33a;outline-offset:2px}[hidden]{display:none!important}
+</style></head><body>
+<h1>Recept</h1>
+<form id="setup" hidden><p>Koppla den här enheten till receptförrådet på GitHub. Det görs en gång.</p>
+<label>Förråd<input id="repo" placeholder="namn/recept" autocapitalize="off" autocorrect="off"></label>
+<label>Nyckel (fine-grained token)<input id="token" type="password" autocomplete="off"></label>
+<button class="main">Koppla</button></form>
+<section id="app" hidden>
+<form id="form"><p class="dim">Bara namnet behövs. Allt annat är valfritt.</p>
+<details id="paste"><summary>Klistra in en recepttext</summary><label>Text från en chatbot eller webbsida<textarea id="raw" rows="6"></textarea></label><p><button type="button" id="fill">Fyll i fälten</button></p></details>
+<label>Namn<input id="namn"></label>
+<label>Ingredienser, en per rad<textarea id="ing" rows="5" placeholder="400 g köttfärs"></textarea></label>
+<label>Gör så här<textarea id="steps" rows="5"></textarea></label>
+<label>Källa eller länk<input id="kalla" autocapitalize="off"></label>
+<label>Foto, till exempel av en kokbokssida<input id="photo" type="file" accept="image/*"></label>
+<details id="more"><summary>Fler detaljer</summary>
+<label>Portioner<input id="portioner"></label><label>Tid<input id="tid"></label><label>Taggar<input id="taggar" placeholder="pasta, vardag"></label>
+<label>Egna uppgifter, en per rad<textarea id="extra" rows="3" placeholder="ugn: 175 grader"></textarea></label>
+<label>Anteckningar<textarea id="notes" rows="4"></textarea></label></details>
+<button class="main" id="save">Spara receptet</button></form>
+<section id="editor" hidden><h2 id="etitle"></h2><label>Receptfilen<textarea id="etext" rows="18"></textarea></label><button class="main" id="esave">Spara ändringar</button> <button id="eclose">Stäng</button></section>
+<p id="msg" role="status"></p>
+<h2>Sparade recept</h2><ul id="list"></ul>
+<p><button id="off">Koppla från enheten</button></p></section>
+<script>{
+const $=i=>document.getElementById(i),F=['namn','ing','steps','kalla','portioner','tid','taggar','extra','notes','raw'];
+const get=k=>{try{return localStorage.getItem(k)}catch{return null}},put=(k,v)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}};
+let conf=JSON.parse(get('recept-conf')||'null'),open=null;
+const say=t=>$('msg').textContent=t;
+async function api(path,opt={}){let r;
+ try{r=await fetch('https://api.github.com/repos/'+conf.repo+path,{cache:'no-store',...opt,headers:{accept:'application/vnd.github+json',authorization:'Bearer '+conf.token}})}
+ catch{throw Object.assign(new Error('Ingen kontakt med GitHub. Texten finns kvar här.'),{status:0})}
+ if(!r.ok)throw Object.assign(new Error({401:'Nyckeln godtas inte. Den kan ha gått ut.',403:'Nyckeln saknar rätt behörighet.',404:'Hittar inte förrådet eller filen.',409:'Någon annan sparade samtidigt. Försök igen.'}[r.status]||'GitHub svarade '+r.status+'.'),{status:r.status});
+ return r.json()}
+const b64=bytes=>{let s='';for(let i=0;i<bytes.length;i+=8192)s+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(s)};
+const enc=t=>b64(new TextEncoder().encode(t)),dec=b=>new TextDecoder().decode(Uint8Array.from(atob(b.replace(/\s/g,'')),c=>c.charCodeAt(0)));
+const slug=n=>n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'recept';
+const val=i=>$(i).value.trim(),one=s=>s.replace(/\s*\n\s*/g,' ');
+function markdown(photo){const head=['namn: '+one(val('namn'))];
+ for(const[k,i]of[['portioner','portioner'],['tid','tid'],['källa','kalla'],['taggar','taggar']])if(val(i))head.push(k+': '+one(val(i)));
+ const loose=[];for(const l of val('extra').split('\n').map(s=>s.trim()).filter(Boolean))(/^[^:]+:\s*\S/.test(l)?head:loose).push(l);
+ if(photo)head.push('foto: '+photo);
+ const part=(h,t)=>t?`\n## ${h}\n${t}\n`:'';
+ return'---\n'+head.join('\n')+'\n---\n'+part('Ingredienser',val('ing').split('\n').map(s=>s.trim().replace(/^[-*•]\s*/,'')).filter(Boolean).map(s=>'- '+s).join('\n'))
+  +part('Gör så här',val('steps'))+part('Anteckningar',[...loose,val('notes')].filter(Boolean).join('\n'))}
+function parse(t){const r={ing:[],steps:[],notes:[],extra:[]};let sec='';
+ for(const raw of t.replace(/```\w*/g,'').split('\n')){const l=raw.trim().replace(/\*\*/g,'');if(!l||/^-{3,}$/.test(l))continue;
+  const bare=l.replace(/^#+\s*/,'').replace(/:$/,''),k=/^ingredien/i.test(bare)?'ing':/^(gör så här|instruktion|tillagning|steg)/i.test(bare)&&bare.length<30?'steps':/^(anteckning|tips)/i.test(bare)&&bare.length<30?'notes':'';
+  if(k){sec=k;continue}
+  if(/^#/.test(l)){if(!r.namn)r.namn=bare;else{r.notes.push(bare);sec='notes'}continue}
+  if(!sec){const m=l.match(/^([^:]{2,20}):\s*(.+)$/),f=m&&{namn:'namn',portioner:'portioner',tid:'tid','källa':'kalla',taggar:'taggar'}[m[1].toLowerCase()];
+   if(f)r[f]=m[2];else if(!r.namn)r.namn=l;else(m&&!/^https?$/i.test(m[1])?r.extra:r.notes).push(l);continue}
+  r[sec].push(sec==='ing'?l.replace(/^[-*•]\s*/,''):l)}
+ return r}
+async function shrink(file){const u=URL.createObjectURL(file);try{const i=new Image;i.src=u;await i.decode();const s=Math.min(1,1800/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');
+ c.width=Math.round(i.naturalWidth*s);c.height=Math.round(i.naturalHeight*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);
+ const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.82));return new Uint8Array(await b.arrayBuffer())}catch{throw new Error('Kunde inte läsa fotot.')}finally{URL.revokeObjectURL(u)}}
+const write=(path,content,message,sha)=>api('/contents/'+path,{method:'PUT',body:JSON.stringify({message,content,...(sha?{sha}:{})})});
+async function list(){try{const files=(await api('/contents/recept')).filter(f=>f.name.endsWith('.md'));$('list').replaceChildren(...files.map(f=>{const li=document.createElement('li'),b=document.createElement('button');b.textContent=f.name.slice(0,-3).replace(/-/g,' ');b.onclick=()=>edit(f.path);li.append(b);return li}))}
+ catch(e){if(e.status===404)$('list').textContent='Inga recept ännu.';else say(e.message)}}
+async function edit(path){try{const f=await api('/contents/'+path);open={path,sha:f.sha};$('etext').value=dec(f.content);$('etitle').textContent=path.split('/').pop();$('editor').hidden=false;$('editor').scrollIntoView();say('')}catch(e){say(e.message)}}
+const draft=()=>put('recept-draft',JSON.stringify(Object.fromEntries(F.map(i=>[i,$(i).value]))));
+async function busy(b,fn){b.disabled=true;try{await fn()}catch(e){say(e.message)}finally{b.disabled=false}}
+$('form').oninput=draft;
+$('fill').onclick=()=>{const r=parse($('raw').value);if(!r.namn){say('Hittade inget namn i texten.');return}
+ for(const i of F)if(i!=='raw'){const v=r[i];if(v?.length)$(i).value=Array.isArray(v)?v.join('\n'):v}
+ $('raw').value='';$('paste').open=false;if(r.extra.length||r.notes.length||r.portioner||r.tid)$('more').open=true;draft();say('Fälten är ifyllda. Kontrollera och spara.')};
+$('form').onsubmit=e=>{e.preventDefault();busy($('save'),async()=>{const name=val('namn');if(!name){say('Skriv ett namn först.');$('namn').focus();return}
+ say('Sparar…');const s=slug(name),path='recept/'+s+'.md';
+ try{await api('/contents/'+path);say('Det finns redan ett recept med det namnet. Byt namn eller ändra det sparade.');return}catch(x){if(x.status!==404)throw x}
+ let photo='';const file=$('photo').files[0];if(file){photo='foton/'+s+'-'+Date.now()+'.jpg';await write(photo,b64(await shrink(file)),'Foto: '+name)}
+ await write(path,enc(markdown(photo)),'Nytt recept: '+name);
+ $('form').reset();put('recept-draft',null);$('more').open=false;say(name+' är sparat.');await list()})};
+$('esave').onclick=()=>busy($('esave'),async()=>{const r=await write(open.path,enc($('etext').value),'Ändrat: '+open.path.split('/').pop(),open.sha);open.sha=r.content.sha;say('Ändringen är sparad.')});
+$('eclose').onclick=()=>{$('editor').hidden=true;open=null};
+$('off').onclick=()=>{put('recept-conf',null);conf=null;start()};
+$('setup').onsubmit=async e=>{e.preventDefault();conf={repo:val('repo').replace(/^https:\/\/github\.com\//,'').replace(/\/$/,''),token:val('token')};
+ if(!/^[\w.-]+\/[\w.-]+$/.test(conf.repo)||!conf.token){conf=null;$('repo').focus();return}put('recept-conf',JSON.stringify(conf));$('token').value='';start()};
+function start(){$('setup').hidden=!!conf;$('app').hidden=!conf;if(!conf)return;const d=JSON.parse(get('recept-draft')||'{}');for(const i of F)if(d[i])$(i).value=d[i];list()}
+start();
+}</script></body></html>
