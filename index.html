@@ -20,6 +20,7 @@ ul{list-style:none;padding:0;margin:0}li button{width:100%;text-align:left;borde
 .top{display:flex;justify-content:space-between;gap:12px;margin-bottom:14px}
 #list button{padding:14px 0;font-size:18px}#list small{display:block;font-weight:400;font-size:14px;opacity:.8}
 #body img{width:100%;border-radius:12px;margin:12px 0}#body ul,#body ol{padding-left:22px}#body ul{list-style:disc}#body li{padding:4px 0;overflow-wrap:anywhere}#body p{overflow-wrap:anywhere}#body a{color:inherit;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 14px}.chips button{padding:0 14px;border-color:var(--line)}.chips button[aria-pressed=true]{background:var(--red);border-color:var(--red);color:#fff}
 .dim{font-size:14px;opacity:.8}#msg{margin:0;font-weight:600}#msg:not(:empty){position:fixed;z-index:1;left:16px;right:16px;bottom:24px;max-width:528px;margin:auto;padding:12px 16px;border-radius:10px;background:var(--ink);color:var(--bg)}
 :focus-visible{outline:3px solid #f2a33a;outline-offset:2px}[hidden]{display:none!important}
 </style></head><body>
@@ -29,12 +30,13 @@ ul{list-style:none;padding:0;margin:0}li button{width:100%;text-align:left;borde
 <button class="main">Koppla</button></form>
 <p id="msg" role="status"></p>
 <section id="v-list" hidden><div class="top"><h1>Recept</h1><button class="main" id="new">Nytt recept</button></div>
-<label>Sök<input id="q" type="search" placeholder="Namn eller ingrediens" autocapitalize="off"></label><ul id="list"></ul><p id="none" class="dim"></p></section>
+<label>Sök<input id="q" type="search" placeholder="Namn eller ingrediens" autocapitalize="off"></label><div class="chips" id="filter" role="group" aria-label="Visa kategori"></div><ul id="list"></ul><p id="none" class="dim"></p></section>
 <section id="v-read" hidden><div class="top"><button class="back">Tillbaka</button><button id="edit">Ändra</button></div><article id="body"></article></section>
 <section id="v-new" hidden><div class="top"><button class="back">Tillbaka</button></div><h1 id="ftitle">Nytt recept</h1>
 <form id="form"><p class="dim">Bara namnet behövs. Allt annat är valfritt.</p>
 <details id="paste"><summary>Klistra in en recepttext</summary><label>Text från en chatbot eller webbsida<textarea id="raw" rows="6"></textarea></label><p><button type="button" id="fill">Fyll i fälten</button></p></details>
 <label>Namn<input id="namn"></label>
+<b id="katl">Kategori</b><div class="chips" id="kat" role="group" aria-labelledby="katl"></div><input id="kategori" type="hidden">
 <label>Ingredienser, en per rad<textarea id="ing" rows="5" placeholder="400 g köttfärs"></textarea></label>
 <label>Gör så här<textarea id="steps" rows="5"></textarea></label>
 <label>Källa eller länk<input id="kalla" autocapitalize="off"></label>
@@ -46,7 +48,7 @@ ul{list-style:none;padding:0;margin:0}li button{width:100%;text-align:left;borde
 <button class="main" id="save">Spara receptet</button></form>
 </section>
 <script>{
-const $=i=>document.getElementById(i),F=['namn','ing','steps','kalla','portioner','tid','taggar','extra','notes','raw'];
+const $=i=>document.getElementById(i),KAT=['Vardagsmat','Helg','Fest'],F=['namn','kategori','ing','steps','kalla','portioner','tid','taggar','extra','notes','raw'];
 const get=k=>{try{return localStorage.getItem(k)}catch{return null}},put=(k,v)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch{}};
 let conf=JSON.parse(get('recept-conf')||'null'),open=null;
 const say=t=>$('msg').textContent=t;
@@ -60,7 +62,7 @@ const enc=t=>b64(new TextEncoder().encode(t)),dec=b=>new TextDecoder().decode(Ui
 const slug=n=>n.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,60)||'recept';
 const val=i=>$(i).value.trim(),one=s=>s.replace(/\s*\n\s*/g,' ');
 function markdown(photo){const head=['namn: '+one(val('namn'))];
- for(const[k,i]of[['portioner','portioner'],['tid','tid'],['källa','kalla'],['taggar','taggar']])if(val(i))head.push(k+': '+one(val(i)));
+ for(const[k,i]of[['kategori','kategori'],['portioner','portioner'],['tid','tid'],['källa','kalla'],['taggar','taggar']])if(val(i))head.push(k+': '+one(val(i)));
  const loose=[];for(const l of val('extra').split('\n').map(s=>s.trim()).filter(Boolean))(/^[^:]+:\s*\S/.test(l)?head:loose).push(l);
  if(photo)head.push('foto: '+photo);
  const part=(h,t)=>t?`\n## ${h}\n${t}\n`:'';
@@ -71,8 +73,8 @@ function parse(t){const r={ing:[],steps:[],notes:[],extra:[]};let sec='';
   const bare=l.replace(/^#+\s*/,'').replace(/:$/,''),k=/^ingredien/i.test(bare)?'ing':/^(gör så här|instruktion|tillagning|steg)/i.test(bare)&&bare.length<30?'steps':/^(anteckning|tips)/i.test(bare)&&bare.length<30?'notes':'';
   if(k){sec=k;continue}
   if(/^#/.test(l)){if(!r.namn)r.namn=bare;else{r.notes.push(bare);sec='notes'}continue}
-  if(!sec){const m=l.match(/^([^:]{2,20}):\s*(.+)$/),f=m&&{namn:'namn',portioner:'portioner',tid:'tid','källa':'kalla',taggar:'taggar'}[m[1].toLowerCase()];
-   if(f)r[f]=m[2];else if(!r.namn)r.namn=l;else(m&&!/^https?$/i.test(m[1])?r.extra:r.notes).push(l);continue}
+  if(!sec){const m=l.match(/^([^:]{2,20}):\s*(.+)$/),f=m&&{namn:'namn',portioner:'portioner',tid:'tid','källa':'kalla',taggar:'taggar',kategori:'kategori'}[m[1].toLowerCase()];
+   if(f==='kategori'&&!KAT.includes(m[2]))r.extra.push(l);else if(f)r[f]=m[2];else if(!r.namn)r.namn=l;else(m&&!/^https?$/i.test(m[1])?r.extra:r.notes).push(l);continue}
   r[sec].push(sec==='ing'?l.replace(/^[-*•]\s*/,''):l)}
  return r}
 async function shrink(file){const u=URL.createObjectURL(file);try{const i=new Image;i.src=u;await i.decode();const s=Math.min(1,1800/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');
@@ -87,7 +89,7 @@ function read(t){const m=t.replace(/\r/g,'').match(/^---\n([\s\S]*?)\n---\n?([\s
  let p={h:'',lines:[]};r.parts.push(p);
  for(const l of(m?m[2]:t).split('\n')){const h=l.match(/^##?\s+(.+)/);if(h)r.parts.push(p={h:h[1],lines:[]});else if(l.trim())p.lines.push(l.trim())}
  r.get=k=>r.meta.find(x=>x[0].toLowerCase()===k)?.[1]||'';return r}
-function fields(t){const r=read(t),o={extra:[],notes:[]},K={namn:'namn',portioner:'portioner',tid:'tid','källa':'kalla',taggar:'taggar'};
+function fields(t){const r=read(t),o={extra:[],notes:[]},K={namn:'namn',portioner:'portioner',tid:'tid','källa':'kalla',taggar:'taggar',kategori:'kategori'};
  for(const[k,v]of r.meta){const f=K[k.toLowerCase()];if(f&&!o[f])o[f]=v;else if(k.toLowerCase()!=='foto')o.extra.push(k+': '+v)}
  const body=t.replace(/\r/g,'').replace(/^---\n[\s\S]*?\n---\n?/,''),S={ingredienser:'ing','gör så här':'steps'},other=[];
  for(const p of body.split(/^(?=##?\s)/m)){const m=p.match(/^##?\s+(.+)\n?([\s\S]*)$/),h=m?m[1].trim().toLowerCase():'',x=(m?m[2]:p).trim();
@@ -96,8 +98,11 @@ function fields(t){const r=read(t),o={extra:[],notes:[]},K={namn:'namn',portione
  o.extra=o.extra.join('\n');o.notes=[...o.notes,...other].join('\n\n');return o}
 const nameOf=f=>read(f.text).get('namn')||f.path.split('/').pop().slice(0,-3);
 const el=(t,x,c=[])=>{const e=document.createElement(t);if(x)e.textContent=x;e.append(...c);return e};
-function show(){const q=$('q').value.trim().toLowerCase(),hit=all.filter(f=>!q||f.text.toLowerCase().includes(q)).sort((a,b)=>nameOf(a).localeCompare(nameOf(b),'sv'));
- $('list').replaceChildren(...hit.map(f=>{const r=read(f.text),b=el('button',nameOf(f)),d=[r.get('tid'),r.get('taggar')].filter(Boolean).join(', ');if(d)b.append(el('small',d));
+let only='';
+function chips(box,names,on,pick){box.replaceChildren(...names.map(n=>{const b=el('button',n);b.type='button';b.setAttribute('aria-pressed',on===n);b.onclick=()=>pick(n);return b}))}
+const drawKat=()=>{const v=$('kategori').value;chips($('kat'),v&&!KAT.includes(v)?[...KAT,v]:KAT,v,n=>{$('kategori').value=n===v?'':n;drawKat();draft()})};
+function show(){chips($('filter'),['Alla',...KAT],only||'Alla',n=>{only=n==='Alla'?'':n;show()});const q=$('q').value.trim().toLowerCase(),hit=all.filter(f=>(!q||f.text.toLowerCase().includes(q))&&(!only||read(f.text).get('kategori')===only)).sort((a,b)=>nameOf(a).localeCompare(nameOf(b),'sv'));
+ $('list').replaceChildren(...hit.map(f=>{const r=read(f.text),b=el('button',nameOf(f)),d=[r.get('kategori'),r.get('tid'),r.get('taggar')].filter(Boolean).join(', ');if(d)b.append(el('small',d));
   b.onclick=()=>go('r-'+f.path.slice(7,-3));return el('li','',[b])}));
  $('none').textContent=hit.length?'':all.length?'Inget recept matchar.':'Inga recept ännu.'}
 let syncing=0;
@@ -134,14 +139,14 @@ let editing=null; // {path, sha, photo} while an existing recipe is open in the 
 function openForm(f){$('form').reset();editing=null;let v;
  if(f){const d=JSON.parse(get('recept-edit')||'null'),mine=d?.path===f.path;editing={path:f.path,sha:mine?d.sha:f.sha,photo:read(f.text).get('foto')};v=mine?d.v:fields(f.text)}
  else v=JSON.parse(get('recept-draft')||'{}');
- for(const i of F)$(i).value=v[i]||'';
+ for(const i of F)$(i).value=v[i]||'';drawKat();
  $('ftitle').textContent=f?'Ändra recept':'Nytt recept';$('save').textContent=f?'Spara ändringar':'Spara receptet';$('paste').hidden=!!f;$('hasphoto').hidden=!editing?.photo;
  $('more').open=['portioner','tid','taggar','extra','notes'].some(i=>v[i])}
 async function busy(b,fn){b.disabled=true;try{await fn()}catch(e){fail(e)}finally{b.disabled=false}}
 $('form').oninput=draft;
 $('fill').onclick=()=>{const r=parse($('raw').value);if(!r.namn){say('Hittade inget namn i texten.');return}
  for(const i of F)if(i!=='raw'){const v=r[i];if(v?.length)$(i).value=Array.isArray(v)?v.join('\n'):v}
- $('raw').value='';$('paste').open=false;if(r.extra.length||r.notes.length||r.portioner||r.tid)$('more').open=true;draft();say('Fälten är ifyllda. Kontrollera och spara.')};
+ drawKat();$('raw').value='';$('paste').open=false;if(r.extra.length||r.notes.length||r.portioner||r.tid)$('more').open=true;draft();say('Fälten är ifyllda. Kontrollera och spara.')};
 $('form').onsubmit=e=>{e.preventDefault();busy($('save'),async()=>{const name=val('namn');if(!name){say('Skriv ett namn först.');$('namn').focus();return}
  say('Sparar…');const ed=editing,path=ed?ed.path:'recept/'+slug(name)+'.md',id=path.slice(7,-3);
  if(!ed)try{await api('/contents/'+path);say('Det finns redan ett recept med det namnet. Byt namn eller ändra det sparade.');return}catch(x){if(x.status!==404)throw x}
